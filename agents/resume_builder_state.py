@@ -13,9 +13,12 @@ from pyagenity.state.execution_state import ExecutionState as ExecMeta
 class ResumeBuilderState(AgentState):
     """Custom state container for the resume builder graph."""
     jd_summary: Optional[str] = None
-    resume_sections: List[str] = Field(default_factory=lambda: ["skills", "experiences", "education", "projects"])
+    # Full raw resume data per section (strings, lists, dicts allowed)
+    resume_sections: Dict[str, Any] = Field(default_factory=dict)
     section_objects: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
+    pending_section_updates: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
     current_section: Optional[str] = None
+    src_node: Optional[str] = None
     section_done: Dict[str, bool] = Field(default_factory=lambda: {s: False for s in ["skills", "experiences", "education", "projects"]})
     context: List[Message] = Field(default_factory=list)
     context_summary: Optional[str] = None
