@@ -81,6 +81,23 @@ async def call_section_llm(section: str, state: ResumeBuilderState, user_input: 
     else:
         section_raw_text = section_raw or "(empty)"
     sec_obj = state.section_objects.get(section, {})
+
+    ai_messages = []
+    human_messages = []
+    
+    # Go through context in reverse to get the most recent messages
+    for msg in reversed(state.context):
+        if msg.role == 'assistant' and len(ai_messages) < 5:
+            ai_messages.insert(0, msg.content)
+        elif msg.role == 'user' and len(human_messages) < 5:
+            human_messages.insert(0, msg.content)
+        
+        # Stop if we've collected enough messages
+        if len(ai_messages) >= 5 and len(human_messages) >= 5:
+            break
+
+
+
     payload = {
         "jd_summary": state.jd_summary or "",
         "section_name": section,
@@ -97,6 +114,10 @@ async def call_section_llm(section: str, state: ResumeBuilderState, user_input: 
             "6) When missing_requirements empty AND alignment_score >= 90 -> you may set action='done'. "
             "Return ONLY JSON."),
         "allowed_routes": SECTION_NAMES + ["general_chat"],
+        "conversation_context": {
+            "ai_messages": ai_messages,
+            "human_messages": human_messages
+        },
     }
 
     system_prompt = (
@@ -346,7 +367,7 @@ def build_resume_graph(
                 "languages": "LanguagesSection",
                 "recommendations": "RecommendationsSection",
                 "custom": "CustomSection",
-                "genral_chat": "AnalyzeUserQuery",
+                "general_chat": "AnalyzeUserQuery",
                 END: END,
             },
         )

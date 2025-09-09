@@ -158,19 +158,6 @@ async def general_chat_and_section_routing(state: ResumeBuilderState, config: Di
         state.context.append(state.make_message("assistant", json.dumps(route_json)))
         return state
     
-    if not state.jd_summary or not state.section_objects:
-        # Populate dummy JD summary & sections for initial greeting
-        state.jd_summary = (
-            "JD Summary: Looking for a Python developer proficient in data analysis, APIs, cloud (AWS/GCP),"
-            " and modern tooling (Docker, CI/CD). Bonus for NLP and vector database experience."
-        )
-        state.section_objects = {
-            "skills": {"section_name": "skills", "alignment_score": 62, "missing_requirements": ["GCP", "Docker"], "recommended_question": "Do you have containerization experience?"},
-            "experiences": {"section_name": "experiences", "alignment_score": 78, "missing_requirements": ["quantified impact"], "recommended_question": "Can you add metrics to achievements?"},
-            "education": {"section_name": "education", "alignment_score": 90, "missing_requirements": [], "recommended_question": None},
-            "projects": {"section_name": "projects", "alignment_score": 55, "missing_requirements": ["deployment details", "scaling"], "recommended_question": "Which project best shows scalability work?"},
-        }
-
 
     # 2. Build compact payload for LLM: jd_summary + compact section_objects (only required fields)
     compact_sections = {}
@@ -183,20 +170,49 @@ async def general_chat_and_section_routing(state: ResumeBuilderState, config: Di
             # "recommended_question": so.get("recommended_question")
         }
 
+    ai_messages = []
+    human_messages = []
+    
+    # Go through context in reverse to get the most recent messages
+    for msg in reversed(state.context):
+        if msg.role == 'assistant' and len(ai_messages) < 5:
+            ai_messages.insert(0, msg.content)
+        elif msg.role == 'user' and len(human_messages) < 5:
+            human_messages.insert(0, msg.content)
+        
+        # Stop if we've collected enough messages
+        if len(ai_messages) >= 5 and len(human_messages) >= 5:
+            break
+
+
     payload = {
         # "jd_summary": (state.jd_summary or ""),
-        "sections": compact_sections,
-        "user_query": user_text
+        # "sections": compact_sections,
+        "user_query": user_text,
+        "conversation_context": {
+            "ai_messages": ai_messages,
+            "human_messages": human_messages
+        }
     }
+    available_sections = ', '.join(compact_sections.keys())
 
     # 3. System prompt instructing strict JSON output
-    system_prompt = (
-        "You are a resume analysis assistant. Input provides: jd_summary, sections with alignment_score, missing_requirements, and a user_query."
-        " Respond with STRICT JSON: {\"action\": (answer|route), \"route\": (section or null), \"answer\": (string or null), \"sections\": {optional updates}}."
-        " If user_query starts with 'INITIAL_GREETING', ALWAYS set action='answer' and give a concise friendly greeting + key gaps + next-step suggestions."
-        " Only choose action='route' when the user explicitly asks to work on a specific section or it's unambiguous."
-        " Keep answer helpful and under 120 words. No markdown. JSON only."
-    )
+    system_prompt = f"""You are a resume analysis assistant helping users improve their resume sections.
+
+        AVAILABLE SECTIONS: {available_sections}
+        CURRENT RESUME SECTIONS DATA: {json.dumps(compact_sections, separators=(",", ":"))}
+
+        RESPONSE FORMAT: 
+        Respond with STRICT JSON: {{"action": "answer|route", "route": "section_name_or_null", "answer": "response_text"}}
+
+        RULES:
+        1. If user_query starts with 'INITIAL_GREETING', ALWAYS set action='answer' with friendly greeting and key gaps summary
+        2. Use action='route' ONLY when user explicitly asks to work on a section or clearly wants to edit one
+        3. When routing, use EXACT section name from available sections
+        4. If user intent is unclear or just asking questions, use action='answer'
+        5. Look for clear intent to work on/edit/improve specific section before routing
+        6. Keep answers helpful and under 120 words, no markdown"""
+        
 
     # 4. Call LLM for decision
     try:
@@ -226,24 +242,24 @@ async def general_chat_and_section_routing(state: ResumeBuilderState, config: Di
     action = parsed.get("action")
     route_to = parsed.get("route")
     answer_text = parsed.get("answer")
-    sec_updates = parsed.get("sections") or parsed.get("section_updates") or {}
+    # sec_updates = parsed.get("sections") or parsed.get("section_updates") or {}
 
     # Update state.section_objects with any returned updates
-    for sec_name, sec_info in sec_updates.items():
-        if sec_name not in state.resume_sections:
-            continue
-        existing = state.section_objects.get(sec_name, {})
-        # merge known fields defensively
-        existing["section_name"] = sec_name
-        if "alignment_score" in sec_info:
-            existing["alignment_score"] = sec_info["alignment_score"]
-        if "missing_requirements" in sec_info:
-            existing["missing_requirements"] = sec_info["missing_requirements"]
-        if "recommended_question" in sec_info:
-            existing["recommended_question"] = sec_info["recommended_question"]
-        if "notes" in sec_info:
-            existing["notes"] = sec_info["notes"]
-        state.section_objects[sec_name] = existing
+    # for sec_name, sec_info in sec_updates.items():
+    #     if sec_name not in state.resume_sections:
+    #         continue
+    #     existing = state.section_objects.get(sec_name, {})
+    #     # merge known fields defensively
+    #     existing["section_name"] = sec_name
+    #     if "alignment_score" in sec_info:
+    #         existing["alignment_score"] = sec_info["alignment_score"]
+    #     if "missing_requirements" in sec_info:
+    #         existing["missing_requirements"] = sec_info["missing_requirements"]
+    #     if "recommended_question" in sec_info:
+    #         existing["recommended_question"] = sec_info["recommended_question"]
+    #     if "notes" in sec_info:
+    #         existing["notes"] = sec_info["notes"]
+    #     state.section_objects[sec_name] = existing
 
     # 6. If action == "route", validate route_to is a known section and return routing dict
     if action == "route" and route_to and route_to in state.resume_sections:
